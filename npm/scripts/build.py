@@ -46,6 +46,7 @@ def build_platform(platform: str):
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--onefile",
+        "--collect-all", "opencc",
         "--name", "wechat-cli",
         "--distpath", str(output_dir),
         "--workpath", str(ROOT / "build" / f"wechat-cli_{platform}"),

@@ -16,7 +16,7 @@
 
 ## macOS 4.x 明文导出与离线语音
 
-个人 fork 支持只读查询本地明文导出，按页转写语音并跨命令复用。使用独立 Python 环境安装源码，以 `--plaintext-dir` 和 `--account` 指定输入，再用 `history`、`search`、`export` 查询。关键词可命中已存在的转写，独立音频可通过 `voice-import` 关联。英文合成语音已完成本机识别，微信 4.2.1 真库尚未验证。[安装升级、模型校验、使用示例与缓存管理](docs/macos-plaintext.md)
+个人 fork 支持只读查询本地明文导出，按页转写语音并跨命令复用。使用独立 Python 环境安装源码，以 `--plaintext-dir` 和 `--account` 指定输入，再用 `history`、`search`、`export` 查询。用“公园”或“公園”都可检索已有语音转写，结果保留原文。独立音频可通过 `voice-import` 关联。英文和普通话合成语音已完成本机识别，微信 4.2.1 真库尚未验证。[安装升级、模型校验、使用示例与缓存管理](docs/macos-plaintext.md)
 
 ---
 

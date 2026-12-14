@@ -6,6 +6,7 @@ from itertools import groupby
 from tempfile import TemporaryDirectory
 
 import click
+from opencc import OpenCC
 
 from .messages import (
     _build_history_line, _build_message_filters, _build_search_entry,
@@ -88,23 +89,29 @@ class PlainExport:
         selected = []
         failures = []
         skipped = 0
+        needle = keyword.casefold() if keyword is not None else None
+        converter = OpenCC('t2s') if needle and not needle.isascii() else None
+        simplified = converter.convert(needle) if converter else None
         for row, shard, chat, names in self.rows(chats, start, end, types):
             voice = (row['local_type'] & 0xffffffff) == 34
             key = (self.account, chat, self.message_id(row, shard), row['create_time'])
             if keyword is not None:
                 content = decompress_content(row['message_content'], row['WCDB_CT_message_content'])
-                terms = [content or '']
+                transcript = ''
                 if voice:
-                    terms.append(embedded_text(row['packed_info_data']) or self.cache.text(key))
-                if not any(keyword.casefold() in term.casefold() for term in terms):
-                    continue
+                    transcript = (embedded_text(row['packed_info_data']) or self.cache.text(key)).casefold()
+                if needle not in (content or '').casefold() and needle not in transcript:
+                    if not (converter and transcript and simplified in converter.convert(transcript)):
+                        continue
             if skipped < offset:
                 skipped += 1
                 continue
             ctx = dict(username=chat, display_name=chat, is_group='@chatroom' in chat)
             body, encoding = row['message_content'], row['WCDB_CT_message_content']
-            if keyword is not None and voice:
-                body, encoding = content or '', None
+            if voice and body in (None, '', b''):
+                body, encoding = '', None
+            elif voice and keyword is not None:
+                body, encoding = content if content is not None else '(无法解压)', None
             parts = (row['local_id'], row['local_type'], row['create_time'], row['real_sender_id'],
                      body, encoding)
             formatter = _build_history_line if keyword is None else _build_search_entry

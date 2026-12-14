@@ -26,7 +26,7 @@ Homebrew 对应的软件包为 `ffmpeg`、`opus`、`whisper-cpp`。需要时手�
 
 ## 准备模型
 
-中文或中英混合语音请选择多语言模型，例如 `ggml-base.bin`。本机验收使用 `ggml-tiny.en.bin`，仅覆盖英文。下载是独立的手动准备步骤。先核对发布方的文件名与 SHA-256，再将模型绝对路径传给 CLI。GGUF 文件不能用于这个接口。
+中文或中英混合语音请选择多语言模型，例如 `ggml-base.bin`。普通话合成样本使用多语言 `ggml-small.bin` 验收。英文样本使用 `ggml-tiny.en.bin`。下载是独立的手动准备步骤。先核对发布方的文件名与 SHA-256，再将模型绝对路径传给 CLI。GGUF 文件不能用于这个接口。
 
 例如，以下命令下载并校验用于**英文测试**的小模型。请在自己的模型目录中运行。[模型与校验值](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin) · [多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin)
 
@@ -45,7 +45,7 @@ export WECHAT_CLI_ACCOUNT="demo-account"
 export WECHAT_CLI_MODEL="/path/to/ggml-base.bin"
 
 .venv/bin/wechat-cli history demo-room --type voice --limit 3 --offset 0
-.venv/bin/wechat-cli search "自行车" --chat demo-room --type voice --limit 20
+.venv/bin/wechat-cli search "公园" --chat demo-room --type voice --limit 20
 .venv/bin/wechat-cli export demo-room --start-time 2026-01-01 --end-time 2026-01-31 --output january.md
 
 .venv/bin/wechat-cli voice-import demo-room s:101 /path/to/voice.wav
@@ -54,6 +54,7 @@ export WECHAT_CLI_MODEL="/path/to/ggml-base.bin"
 
 - `history`、`export` 和 `search` 仅对**本页实际返回**的语音按需识别。先检查导出内 protobuf `packed_info_data` 的字段 5 → 2（UTF-8），再复用持久化文本。两者均缺失时才取本地音频并调用 `whisper-cli`。识别成功后缓存。启动、导入、分页跳过和关键词未命中均不运行 ASR。
 - `search` 检索消息正文、现成转文字和已缓存转写。首次遇到无文字的语音，仅凭其语音内容无法命中关键词。可先查看该条历史，或显式回填目标会话和时间段，再检索。结果在去重和筛选后分页。跨分片重复消息只计一次。
+- 语音转写支持常见简繁体双向检索。例如“公园”“公園”均可找到“在公園见面”，“雨伞”“雨傘”均可找到“带好雨伞”。源码安装包含 OpenCC 及本地词典。匹配时会比较原文和简体化后的转写，输出保留原字形。已有转写缓存可直接复用，无需重建。此功能不纠正同音字。
 - `voice-import` 使用输出中的稳定标识，如 `s:101` 或 `l:message_0.db:5`，只关联本地音频副本。编号对应多条不同时间的语音时拒绝关联。显式导入的音频优先于媒体分片。更换音频会使对应的旧 ASR 文本失效。
 - 媒体匹配要求同一媒体分片内的 `VoiceInfo.chat_name_id` 与 `Name2Id.rowid` 对应，并校验会话、服务端消息 ID 和消息时间。只有同编号分片且存在明确的 `msg_local_id` 时才可用本地消息 ID 匹配。相互冲突的候选会报错。
 - 模型缺失、音频冲突或识别失败时保留原始消息，错误见 JSON 的 `failures` 或导出的标准错误。补齐输入后可重试。已有文本在没有模型时仍可查询。`voice-backfill` 同时要求会话与起止时间，部分失败返回非零状态。普通查询不会在后台遍历识别。
@@ -69,4 +70,4 @@ sqlite3 -readonly "$HOME/.cache/wechat-cli/plaintext/voice.sqlite3" \
   'SELECT account, source, model, count(*) FROM voices GROUP BY account, source, model'
 ```
 
-本机验证使用合成的 SQLite、WAL、Opus、SILK 和英语语音。微信 4.2.1 真实导出及其原始报错尚未验收。
+本机验证使用合成的 SQLite、WAL、Opus、SILK 以及英文和普通话语音。微信 4.2.1 真实导出及其原始报错尚未验收。

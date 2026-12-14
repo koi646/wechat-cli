@@ -152,7 +152,7 @@ with Path(os.environ['CALLS']).open('a') as f:
 time.sleep(0.1)
 if os.getenv('FAIL_ASR'):
     sys.exit(1)
-Path(sys.argv[sys.argv.index('-of')+1] + '.txt').write_text('synthetic bicycle')
+Path(sys.argv[sys.argv.index('-of')+1] + '.txt').write_text(os.getenv('FIXTURE_TRANSCRIPT', 'synthetic bicycle'))
 """)
     mock.chmod(0o700)
     monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
@@ -471,3 +471,73 @@ def test_explicit_media_local_id_respects_shard_and_conflicts(export, recognizer
     result = json.loads(command(export, 'history', CHAT, model=model).stdout)
     assert ('synthetic bicycle' in result['messages'][0]) == expect_text
     assert calls.exists() == expect_text
+
+
+@pytest.mark.parametrize(('original', 'query'), [
+    ('我們在公園帶雨傘', '公园带雨伞'), ('我们在公园带雨伞', '公園帶雨傘'),
+])
+def test_voice_search_matches_scripts_without_rewriting(export, original, query):
+    for shard in (0, 1):
+        db = create_shard(export / f'message_{shard}.db')
+        add(db, 1, None, 34, packed(original))
+        add(db, 2 + shard, 'separate', 34, packed(original))
+        db.close()
+    for offset, expected in enumerate(('s:103', 's:102', 's:101')):
+        hits = json.loads(command(export, 'search', query, '--chat', CHAT, '--type', 'voice',
+                                  '--limit', '1', '--offset', str(offset)).stdout)
+        assert hits['count'] == 1 and expected in hits['results'][0]
+        assert original in hits['results'][0]
+    assert json.loads(command(export, 'search', query, '--offset', '3').stdout)['count'] == 0
+    assert json.loads(command(export, 'search', original).stdout)['count'] == 3
+
+
+def test_nonvoice_search_retains_literal_casefold_matching(export):
+    db = create_shard(export / 'message_0.db')
+    add(db, 1, 'Park 公園')
+    db.close()
+    assert json.loads(command(export, 'search', 'pArK 公園').stdout)['count'] == 1
+    assert json.loads(command(export, 'search', '公园').stdout)['count'] == 0
+
+
+def test_search_chinese_asr_cache_without_recognizing_candidates(export, recognizer, monkeypatch):
+    wav, model, calls = recognizer
+    monkeypatch.setenv('FIXTURE_TRANSCRIPT', '下午去公園買雨傘')
+    db = create_shard(export / 'message_0.db')
+    for i in (1, 2):
+        add(db, i, None, 34)
+    db.close()
+    for ident in ('s:101', 's:102'):
+        command(export, 'voice-import', CHAT, ident, str(wav))
+    assert '下午去公園買雨傘' in command(export, 'history', CHAT, '--limit', '1', model=model).stdout
+    assert calls.read_text().splitlines() == ['call']
+    cache = next(Path(os.environ['HOME']).rglob('voice.sqlite3'))
+    before = hashlib.sha256(cache.read_bytes()).digest()
+    for query in ('公园', '雨伞', '雨傘'):
+        result = json.loads(command(export, 'search', query, '--type', 'voice').stdout)
+        assert result['count'] == 1 and '下午去公園買雨傘' in result['results'][0]
+    miss = command(export, 'search', '不相干的詞', model=model)
+    assert json.loads(miss.stdout)['count'] == 0 and calls.read_text().splitlines() == ['call']
+    assert hashlib.sha256(cache.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize('entry', ['history', 'search', 'export'])
+def test_empty_voice_body_and_real_decode_failure(export, entry):
+    db = create_shard(export / 'message_0.db')
+    add(db, 1, None, 34, packed('中文短句'))
+    add(db, 2, b'invalid compressed payload', 34, packed('中文短句'))
+    add(db, 3, None, 1)
+    db.execute(f'ALTER TABLE {TABLE} ADD COLUMN WCDB_CT_message_content INTEGER')
+    db.execute(f'UPDATE {TABLE} SET WCDB_CT_message_content=4 WHERE local_id=2')
+    db.commit()
+    db.close()
+    result = command(export, entry, '中文' if entry == 'search' else CHAT)
+    if entry == 'export':
+        lines = result.stdout.splitlines()
+    else:
+        lines = json.loads(result.stdout)['results' if entry == 'search' else 'messages']
+    clean = next(line for line in lines if 's:101' in line)
+    corrupt = next(line for line in lines if 's:102' in line)
+    assert '中文短句' in clean and '无法解压' not in clean
+    assert '中文短句' in corrupt and '无法解压' in corrupt
+    if entry != 'search':
+        assert any('无法解压' in line and '中文短句' not in line for line in lines)
