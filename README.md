@@ -14,6 +14,25 @@ Chat history · Contacts · Sessions · Favorites · Statistics · Export
 
 </div>
 
+## macOS 4.x plaintext exports and offline voice search
+
+Install this fork in its own Python 3.10+ virtual environment with `python -m pip install .`. To upgrade a clean personal-fork checkout on `main`, use `git pull --ff-only origin main` and reinstall in that environment. Point the CLI at a static, authorized plaintext SQLite export and give each account a stable, distinct label. Keep matching WAL files beside the shards.
+
+```sh
+export WECHAT_CLI_PLAINTEXT_DIR="/path/to/export"
+export WECHAT_CLI_ACCOUNT="demo-account"
+export WECHAT_CLI_MODEL="/path/to/ggml-base.bin"
+wechat-cli history demo-room --type voice --limit 3
+wechat-cli search bicycle --chat demo-room --type voice
+wechat-cli export demo-room --format txt
+wechat-cli voice-import demo-room s:101 /path/to/voice.wav
+wechat-cli voice-backfill demo-room --start-time 2026-01-01 --end-time 2026-01-02
+```
+
+The CLI processes voice messages on the selected page only. It reads existing embedded or cached transcripts before invoking local `whisper-cli`. A keyword can find an unseen recording by its available text. Audio-only words become searchable after a selected query or an explicit, date-bounded backfill. Imports only associate audio. No model downloads or online speech services run during queries.
+
+For Chinese, supply a multilingual whisper.cpp GGML `.bin` model. The local synthetic English acceptance run used `ggml-tiny.en.bin`. GGUF is incompatible. Standard audio needs ffmpeg, raw Opus needs libopus, and prefixed SILK uses the optional Python package `pilk`. Cached text works without a model. Private transcripts and imported audio are kept in `~/.cache/wechat-cli/plaintext/voice.sqlite3`. Real WeChat 4.2.1 data has not been validated. [macOS installation, model verification, input layout and cache management (中文)](docs/macos-plaintext.md)
+
 ---
 
 ## ✨ Highlights

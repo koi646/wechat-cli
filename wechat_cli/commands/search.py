@@ -3,6 +3,7 @@
 import click
 
 from ..core.contacts import get_contact_names
+from ..core.plain_export import PlainExport
 from ..core.messages import (
     MSG_TYPE_FILTERS,
     MSG_TYPE_NAMES,
@@ -47,78 +48,83 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
         click.echo(f"错误: {e}", err=True)
         ctx.exit(2)
 
-    names = get_contact_names(app.cache, app.decrypted_dir)
-    candidate_limit = _candidate_page_size(limit, offset)
-    chat_names = list(chat)
-    type_filter = MSG_TYPE_FILTERS[msg_type] if msg_type else None
+    if isinstance(app, PlainExport):
+        lines, failures = app.page(chat, start_ts, end_ts, MSG_TYPE_FILTERS.get(msg_type),
+                                  limit, offset, keyword)
+        scope = '、'.join(chat) or '全部消息'
+    else:
+        names = get_contact_names(app.cache, app.decrypted_dir)
+        candidate_limit = _candidate_page_size(limit, offset)
+        chat_names = list(chat)
+        type_filter = MSG_TYPE_FILTERS[msg_type] if msg_type else None
 
-    if len(chat_names) == 1:
-        # 单聊搜索
-        chat_ctx = resolve_chat_context(chat_names[0], app.msg_db_keys, app.cache, app.decrypted_dir)
-        if not chat_ctx:
-            click.echo(f"找不到聊天对象: {chat_names[0]}", err=True)
-            ctx.exit(1)
-        if not chat_ctx['db_path']:
-            click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
-            ctx.exit(1)
-        entries, failures = collect_chat_search(
-            chat_ctx, names, keyword, app.display_name_fn,
-            start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-            msg_type_filter=type_filter,
-        )
-        scope = chat_ctx['display_name']
-
-    elif len(chat_names) > 1:
-        # 多聊搜索
-        resolved, unresolved, missing = resolve_chat_contexts(chat_names, app.msg_db_keys, app.cache, app.decrypted_dir)
-        if not resolved:
-            click.echo("错误: 没有可查询的聊天对象", err=True)
-            ctx.exit(1)
-        entries = []
-        failures = []
-        for rc in resolved:
-            e, f = collect_chat_search(
-                rc, names, keyword, app.display_name_fn,
+        if len(chat_names) == 1:
+            # 单聊搜索
+            chat_ctx = resolve_chat_context(chat_names[0], app.msg_db_keys, app.cache, app.decrypted_dir)
+            if not chat_ctx:
+                click.echo(f"找不到聊天对象: {chat_names[0]}", err=True)
+                ctx.exit(1)
+            if not chat_ctx['db_path']:
+                click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
+                ctx.exit(1)
+            entries, failures = collect_chat_search(
+                chat_ctx, names, keyword, app.display_name_fn,
                 start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
                 msg_type_filter=type_filter,
             )
-            entries.extend(e)
-            failures.extend(f)
-        if unresolved:
-            failures.append("未找到: " + "、".join(unresolved))
-        scope = f"{len(resolved)} 个聊天对象"
+            scope = chat_ctx['display_name']
 
-    else:
-        # 全局搜索
-        entries, failures = search_all_messages(
-            app.msg_db_keys, app.cache, names, keyword, app.display_name_fn,
-            start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-            msg_type_filter=type_filter,
-        )
-        scope = "全部消息"
+        elif len(chat_names) > 1:
+            # 多聊搜索
+            resolved, unresolved, missing = resolve_chat_contexts(chat_names, app.msg_db_keys, app.cache, app.decrypted_dir)
+            if not resolved:
+                click.echo("错误: 没有可查询的聊天对象", err=True)
+                ctx.exit(1)
+            entries = []
+            failures = []
+            for rc in resolved:
+                e, f = collect_chat_search(
+                    rc, names, keyword, app.display_name_fn,
+                    start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
+                    msg_type_filter=type_filter,
+                )
+                entries.extend(e)
+                failures.extend(f)
+            if unresolved:
+                failures.append("未找到: " + "、".join(unresolved))
+            scope = f"{len(resolved)} 个聊天对象"
 
-    paged = _page_ranked_entries(entries, limit, offset)
+        else:
+            # 全局搜索
+            entries, failures = search_all_messages(
+                app.msg_db_keys, app.cache, names, keyword, app.display_name_fn,
+                start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
+                msg_type_filter=type_filter,
+            )
+            scope = "全部消息"
+
+        lines = [line for _, line in _page_ranked_entries(entries, limit, offset)]
 
     if fmt == 'json':
         output({
             'scope': scope,
             'keyword': keyword,
-            'count': len(paged),
+            'count': len(lines),
             'offset': offset,
             'limit': limit,
             'start_time': start_time or None,
             'end_time': end_time or None,
             'type': msg_type or None,
-            'results': [item[1] for item in paged],
+            'results': lines,
             'failures': failures if failures else None,
         }, 'json')
     else:
-        if not paged:
+        if not lines:
             output(f"在 {scope} 中未找到包含 \"{keyword}\" 的消息", 'text')
             return
-        header = f"在 {scope} 中搜索 \"{keyword}\" 找到 {len(paged)} 条结果（offset={offset}, limit={limit}）"
+        header = f"在 {scope} 中搜索 \"{keyword}\" 找到 {len(lines)} 条结果（offset={offset}, limit={limit}）"
         if start_time or end_time:
             header += f"\n时间范围: {start_time or '最早'} ~ {end_time or '最新'}"
         if failures:
             header += "\n查询失败: " + "；".join(failures)
-        output(header + ":\n\n" + "\n\n".join(item[1] for item in paged), 'text')
+        output(header + ":\n\n" + "\n\n".join(lines), 'text')

@@ -1,9 +1,12 @@
 """export 命令 — 导出聊天记录为 markdown 或 txt"""
 
-import click
 from datetime import datetime
+from pathlib import Path
+
+import click
 
 from ..core.contacts import get_contact_names
+from ..core.plain_export import PlainExport
 from ..core.messages import (
     collect_chat_history,
     parse_time_range,
@@ -39,19 +42,27 @@ def export(ctx, chat_name, fmt, output_path, start_time, end_time, limit):
         click.echo(f"错误: {e}", err=True)
         ctx.exit(2)
 
-    chat_ctx = resolve_chat_context(chat_name, app.msg_db_keys, app.cache, app.decrypted_dir)
-    if not chat_ctx:
-        click.echo(f"找不到聊天对象: {chat_name}", err=True)
-        ctx.exit(1)
-    if not chat_ctx['db_path']:
-        click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
-        ctx.exit(1)
+    if isinstance(app, PlainExport):
+        if output_path and Path(output_path).resolve().is_relative_to(app.db.root):
+            raise click.UsageError('choose an output path outside the plaintext export directory')
+        chat_ctx = dict(display_name=chat_name, is_group='@chatroom' in chat_name)
+        lines, failures = app.page([chat_name], start_ts, end_ts, None, limit)
+        for failure in failures:
+            click.echo(failure, err=True)
+    else:
+        chat_ctx = resolve_chat_context(chat_name, app.msg_db_keys, app.cache, app.decrypted_dir)
+        if not chat_ctx:
+            click.echo(f"找不到聊天对象: {chat_name}", err=True)
+            ctx.exit(1)
+        if not chat_ctx['db_path']:
+            click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
+            ctx.exit(1)
 
-    names = get_contact_names(app.cache, app.decrypted_dir)
-    lines, failures = collect_chat_history(
-        chat_ctx, names, app.display_name_fn,
-        start_ts=start_ts, end_ts=end_ts, limit=limit, offset=0,
-    )
+        names = get_contact_names(app.cache, app.decrypted_dir)
+        lines, failures = collect_chat_history(
+            chat_ctx, names, app.display_name_fn,
+            start_ts=start_ts, end_ts=end_ts, limit=limit, offset=0,
+        )
 
     if not lines:
         click.echo(f"{chat_ctx['display_name']} 无消息记录", err=True)
@@ -67,7 +78,11 @@ def export(ctx, chat_name, fmt, output_path, start_time, end_time, limit):
         content = _format_txt(chat_ctx['display_name'], chat_type, time_range, now, lines)
 
     if output_path:
-        with open(output_path, 'w', encoding='utf-8') as f:
+        if isinstance(app, PlainExport):
+            target = click.open_file(output_path, 'w', encoding='utf-8', atomic=True)
+        else:
+            target = open(output_path, 'w', encoding='utf-8')
+        with target as f:
             f.write(content)
             if not content.endswith('\n'):
                 f.write('\n')

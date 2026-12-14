@@ -3,6 +3,7 @@
 import click
 
 from ..core.contacts import get_contact_names
+from ..core.plain_export import PlainExport
 from ..core.messages import (
     MSG_TYPE_FILTERS,
     MSG_TYPE_NAMES,
@@ -43,21 +44,28 @@ def history(ctx, chat_name, limit, offset, start_time, end_time, fmt, msg_type, 
         click.echo(f"错误: {e}", err=True)
         ctx.exit(2)
 
-    chat_ctx = resolve_chat_context(chat_name, app.msg_db_keys, app.cache, app.decrypted_dir)
-    if not chat_ctx:
-        click.echo(f"找不到聊天对象: {chat_name}", err=True)
-        ctx.exit(1)
-    if not chat_ctx['db_path']:
-        click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
-        ctx.exit(1)
+    if isinstance(app, PlainExport):
+        if media:
+            raise click.UsageError('明文 history 不支持 --media 路径解析')
+        chat_ctx = dict(username=chat_name, display_name=chat_name, is_group='@chatroom' in chat_name)
+        lines, failures = app.page([chat_name], start_ts, end_ts,
+                                  MSG_TYPE_FILTERS.get(msg_type), limit, offset)
+    else:
+        chat_ctx = resolve_chat_context(chat_name, app.msg_db_keys, app.cache, app.decrypted_dir)
+        if not chat_ctx:
+            click.echo(f"找不到聊天对象: {chat_name}", err=True)
+            ctx.exit(1)
+        if not chat_ctx['db_path']:
+            click.echo(f"找不到 {chat_ctx['display_name']} 的消息记录", err=True)
+            ctx.exit(1)
 
-    names = get_contact_names(app.cache, app.decrypted_dir)
-    type_filter = MSG_TYPE_FILTERS[msg_type] if msg_type else None
-    lines, failures = collect_chat_history(
-        chat_ctx, names, app.display_name_fn,
-        start_ts=start_ts, end_ts=end_ts, limit=limit, offset=offset,
-        msg_type_filter=type_filter, resolve_media=media, db_dir=app.db_dir,
-    )
+        names = get_contact_names(app.cache, app.decrypted_dir)
+        type_filter = MSG_TYPE_FILTERS[msg_type] if msg_type else None
+        lines, failures = collect_chat_history(
+            chat_ctx, names, app.display_name_fn,
+            start_ts=start_ts, end_ts=end_ts, limit=limit, offset=offset,
+            msg_type_filter=type_filter, resolve_media=media, db_dir=app.db_dir,
+        )
 
     if fmt == 'json':
         output({

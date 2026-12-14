@@ -13,8 +13,11 @@ _VERSION = "0.2.4"
 @click.version_option(version=_VERSION, prog_name="wechat-cli")
 @click.option("--config", "config_path", default=None, envvar="WECHAT_CLI_CONFIG",
               help="config.json 路径（默认自动查找）")
+@click.option('--plaintext-dir', envvar='WECHAT_CLI_PLAINTEXT_DIR', type=click.Path(file_okay=False, exists=True), help='授权的静态明文导出目录')
+@click.option('--account', envvar='WECHAT_CLI_ACCOUNT', help='明文导出的账号标识')
+@click.option('--model', envvar='WECHAT_CLI_MODEL', type=click.Path(dir_okay=False), help='本地 whisper.cpp ggml .bin 模型')
 @click.pass_context
-def cli(ctx, config_path):
+def cli(ctx, config_path, plaintext_dir, account, model):
     """WeChat CLI — 查询微信消息、联系人等数据
 
     \b
@@ -29,6 +32,20 @@ def cli(ctx, config_path):
       wechat-cli contacts --query "李"              # 搜索联系人
       wechat-cli new-messages                       # 获取增量新消息
     """
+    if plaintext_dir is not None:
+        from .core.plain_export import PlainExport
+        if not account or not account.strip() or config_path:
+            raise click.UsageError('明文模式需要 --account，不能同时指定 --config')
+        if ctx.invoked_subcommand not in ('history', 'search', 'export', 'voice-backfill', 'voice-import'):
+            raise click.UsageError('此命令不支持明文导出')
+        try:
+            ctx.obj = PlainExport(plaintext_dir, account, model)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        ctx.call_on_close(ctx.obj.close)
+        return
+    if account is not None or model is not None or ctx.invoked_subcommand in ('voice-backfill', 'voice-import'):
+        raise click.UsageError('请显式指定 --plaintext-dir 和 --account')
     # init/version 命令不需要 AppContext
     if ctx.invoked_subcommand in ("init", "version"):
         return
@@ -55,9 +72,12 @@ from .commands.export import export
 from .commands.stats import stats
 from .commands.unread import unread
 from .commands.favorites import favorites
+from .commands.voice import voice_backfill, voice_import
 
 cli.add_command(init)
 cli.add_command(sessions)
+cli.add_command(voice_import)
+cli.add_command(voice_backfill)
 cli.add_command(history)
 cli.add_command(search)
 cli.add_command(contacts)
