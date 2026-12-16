@@ -30,14 +30,14 @@ Homebrew 对应的软件包为 `ffmpeg`、`opus`、`whisper-cpp`。SILK Python �
 
 ## 准备模型与配置
 
-中文或中英混合语音请选择多语言 GGML `.bin` 模型，例如 `ggml-small.bin` 或 `ggml-base.bin`；纯英文样本可使用 `ggml-tiny.en.bin`。下载是独立的手动准备步骤，请先核对发布方的文件名与 SHA-256。GGUF 文件不兼容 `whisper-cli`。
+默认推荐统一使用多语言量化 GGML `.bin` 模型 `ggml-large-v3-turbo-q5_0.bin`，兼顾中文及中英混合语音的识别准确率与本地推理速度。下载是独立的手动准备步骤，请先核对发布方的文件名与 SHA-256。GGUF 文件不兼容 `whisper-cli`。
 
-[ggml-small.bin（推荐中文多语言）](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) · [ggml-base.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin) · [ggml-tiny.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin)
+[ggml-large-v3-turbo-q5_0.bin（默认推荐模型页面）](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-q5_0.bin)
 
 ```sh
 mkdir -p ~/.cache/whisper
-curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin -o ~/.cache/whisper/ggml-small.bin
-echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-small.bin' | (cd ~/.cache/whisper && shasum -a 256 -c -)
+curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin -o ~/.cache/whisper/ggml-large-v3-turbo-q5_0.bin
+echo '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2  ggml-large-v3-turbo-q5_0.bin' | (cd ~/.cache/whisper && shasum -a 256 -c -)
 ```
 
 模型、工具路径和识别语言按 **CLI 参数 > 环境变量 > `config.json` > 默认值** 生效：
@@ -46,7 +46,9 @@ echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-sma
 | --- | --- | --- | --- | --- |
 | GGML `.bin` 模型路径 | `--model` | `WECHAT_CLI_MODEL` | `voice_model` | 无（优雅降级） |
 | `whisper-cli` 路径 | `--whisper-cli` | `WECHAT_CLI_WHISPER_CLI` | `whisper_cli` | `whisper-cli` |
-| 识别语言 | `--voice-lang` | `WECHAT_CLI_VOICE_LANG` | `voice_language` | `auto`（可设为 `zh`） |
+| 识别语言 | `--voice-lang` | `WECHAT_CLI_VOICE_LANG` | `voice_language` | `auto`（中文场景推荐 `zh`） |
+
+中文场景建议显式配置 `"voice_language": "zh"`（或 `WECHAT_CLI_VOICE_LANG="zh"` / `--voice-lang zh`），以提升中文短语音的识别稳定性；未指定时 CLI 仍以 `auto` 作为回退默认值。
 
 `~/.wechat-cli/config.json` 示例（仅展示新增的可选语音字段）：
 
@@ -54,7 +56,7 @@ echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-sma
 {
   "db_dir": "/path/to/db_storage",
   "keys_file": "/path/to/all_keys.json",
-  "voice_model": "~/.cache/whisper/ggml-small.bin",
+  "voice_model": "~/.cache/whisper/ggml-large-v3-turbo-q5_0.bin",
   "whisper_cli": "whisper-cli",
   "voice_language": "zh"
 }
@@ -65,7 +67,7 @@ echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-sma
 确保 `~/.wechat-cli/config.json` 与 `~/.wechat-cli/all_keys.json` 已就绪（可通过 `.venv/bin/wechat-cli keys check` 只读验证覆盖率）：
 
 ```sh
-export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-large-v3-turbo-q5_0.bin"
 export WECHAT_CLI_VOICE_LANG="zh"
 
 # 常规会话、联系人与历史查询（兼容微信 4.2.1 WAL）
@@ -92,7 +94,8 @@ export WECHAT_CLI_VOICE_LANG="zh"
 ```sh
 export WECHAT_CLI_PLAINTEXT_DIR="/path/to/static-export"
 export WECHAT_CLI_ACCOUNT="demo-account"
-export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-large-v3-turbo-q5_0.bin"
+export WECHAT_CLI_VOICE_LANG="zh"
 
 .venv/bin/wechat-cli history demo-room --type voice --limit 3 --offset 0
 .venv/bin/wechat-cli search "公园" --chat demo-room --type voice --limit 20

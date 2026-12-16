@@ -15,9 +15,9 @@ _VERSION = "0.3.0"
               help="config.json 路径（默认自动查找）")
 @click.option('--plaintext-dir', envvar='WECHAT_CLI_PLAINTEXT_DIR', type=click.Path(file_okay=False, exists=True), help='授权的静态明文导出目录')
 @click.option('--account', envvar='WECHAT_CLI_ACCOUNT', help='明文导出的账号标识')
-@click.option('--model', envvar='WECHAT_CLI_MODEL', type=click.Path(dir_okay=False), help='本地 whisper.cpp ggml .bin 模型')
+@click.option('--model', envvar='WECHAT_CLI_MODEL', type=click.Path(dir_okay=False), help='本地 whisper.cpp ggml .bin 模型（推荐 ggml-large-v3-turbo-q5_0.bin）')
 @click.option('--whisper-cli', 'whisper_cli', envvar='WECHAT_CLI_WHISPER_CLI', default=None, help='本地 whisper-cli 可执行文件路径')
-@click.option('--voice-lang', 'voice_lang', envvar='WECHAT_CLI_VOICE_LANG', default=None, help='离线语音识别语言（默认 auto，例如 zh）')
+@click.option('--voice-lang', 'voice_lang', envvar='WECHAT_CLI_VOICE_LANG', default=None, help='离线语音识别语言（默认 auto，中文场景推荐 zh）')
 @click.pass_context
 def cli(ctx, config_path, plaintext_dir, account, model, whisper_cli, voice_lang):
     """WeChat CLI — 查询微信消息、联系人等数据

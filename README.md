@@ -30,7 +30,7 @@ python3 -m venv .venv
 常规加密库模式示例（读取 `~/.wechat-cli/config.json` 与 `~/.wechat-cli/all_keys.json`）：
 
 ```sh
-export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-large-v3-turbo-q5_0.bin"
 export WECHAT_CLI_VOICE_LANG="zh"
 
 .venv/bin/wechat-cli sessions --limit 10
@@ -43,7 +43,7 @@ export WECHAT_CLI_VOICE_LANG="zh"
 
 - **只读与懒识别**：微信原库与 `-wal` 永远只读；`history`、`export`、`search` 仅对本次实际返回的语音消息按需触发离线识别，优先级为微信已有 `packed_info_data` 转文字 → 本地持久化缓存（`~/.cache/wechat-cli/voice/voice.sqlite3`，目录 `0700` / 文件 `0600`）→ 按需从解密后的 `media_*.db` 提取并解码（兼容 `#!OPUS_RAW_V1` via `libopus`、`0x02#!SILK_V3` via `pilk` 及常见音频 via `ffmpeg`）后调用本机 `whisper-cli`。
 - **OpenCC 简繁检索与优雅降级**：`search` 同时检索正文、微信已有转文字与本地已缓存语音（简繁双向匹配且保留原字形），不会为了关键词扫描触发后台全量 ASR。未配置模型时仍可正常显示与检索已有转文字/缓存，未转写语音保留原样并在 `failures` / `stderr` 提示。
-- **配置方式**：支持 `--model` / `WECHAT_CLI_MODEL` / `config.json` 的 `voice_model`（以及可选 `whisper_cli`、`voice_language`）。GGUF 不兼容，请使用 whisper.cpp GGML `.bin` 模型（中文推荐 `ggml-small.bin` 或 `ggml-base.bin`）。
+- **配置方式**：支持 `--model` / `WECHAT_CLI_MODEL` / `config.json` 的 `voice_model`（以及可选 `whisper_cli`、`voice_language`）。GGUF 不兼容，统一推荐使用 whisper.cpp GGML `.bin` 模型 `ggml-large-v3-turbo-q5_0.bin`；中文场景建议显式配置 `"voice_language": "zh"`（或 `WECHAT_CLI_VOICE_LANG="zh"` / `--voice-lang zh`）以提升中文短语音识别稳定性，CLI 未指定时默认回退为 `auto`。
 - **静态明文导出模式**：仍支持 `--plaintext-dir` + `--account`（缓存位于 `~/.cache/wechat-cli/plaintext/voice.sqlite3`）。[详细安装、模型校验、配置示例与缓存管理](docs/macos-plaintext.md)
 
 ---
