@@ -1,16 +1,20 @@
-# macOS 微信 4.x 明文导出与离线语音
+# macOS 微信 4.x 自动解密、明文导出与离线语音
 
-输入是一份已获授权、停止写入的明文 SQLite 导出。准备一份只含该账号的目录。消息分片名为 `message_N.db`，可选媒体分片为 `media_N.db`。分片可放在目录根部或其 `message/`、`media/` 子目录。已有同名 `-wal` 须与主文件一起保留。程序在私有临时目录验证副本并交给 SQLite 打开，源目录保持只读。短 WAL 头使用主库，尾帧截断时保留此前的完整提交。校验失败、待回滚日志或复制期间发生修改时会报错。各分片应来自同一静态导出。
+本指南涵盖两种只读查询模式下的离线语音懒识别、持久化缓存与 OpenCC 简繁检索：
+
+1. **常规加密库模式（推荐）**：读取 `~/.wechat-cli/config.json` 与 `~/.wechat-cli/all_keys.json`，按需只读解密微信 4.x（含 macOS 微信 4.2.1 的 4 MiB WAL 与旧 checkpoint 尾帧）数据库副本到 `~/.cache/wechat-cli/<namespace>/`，绝不修改微信原库、`-wal` 或微信 App。
+2. **静态明文导出模式（`--plaintext-dir`）**：读取已获授权、停止写入的明文 SQLite 导出目录。消息分片名为 `message_N.db`，可选媒体分片为 `media_N.db`（可放在目录根部或 `message/`、`media/` 子目录），已有同名 `-wal` 须与主文件一起保留。程序在私有临时目录验证副本并交给 SQLite 只读打开，源目录保持只读。
 
 ## 安装与升级
 
-需要 Python 3.10+。在个人 fork 的克隆中安装到独立环境。已有克隆可在干净的 `main` 上先运行 `git pull --ff-only origin main`，再运行安装命令。
+需要 Python 3.10+。在个人 fork 的克隆中安装到独立虚拟环境，不影响已安装的全局 npm 版 `wechat-cli`。已有克隆可在干净的 `main` 上先运行 `git pull --ff-only origin main`，再重新安装。
 
 ```sh
 git clone https://github.com/koi646/wechat-cli.git
 cd wechat-cli
 python3 -m venv .venv
-.venv/bin/python -m pip install .
+.venv/bin/python -m pip install -e '.[voice]'
+.venv/bin/wechat-cli --version
 ```
 
 下表列出识别时才需要的依赖。已有转文字、持久化缓存和文本检索可以独立运行。
@@ -18,31 +22,77 @@ python3 -m venv .venv
 | 输入或操作 | 本机依赖 |
 | --- | --- |
 | WAV、AIFF、Ogg、FLAC、MP3 | `ffmpeg`，输出 16 kHz 单声道 PCM |
-| `#!OPUS_RAW_V1` | libopus 动态库，按 16 字节头及 uint16 小端长度逐帧解码 |
-| `0x02 + #!SILK_V3` | 在同一虚拟环境执行 `.venv/bin/python -m pip install pilk` |
-| 离线识别 | whisper.cpp 的 `whisper-cli` 在 PATH 中，可读取的本地 GGML `.bin` 模型 |
+| `#!OPUS_RAW_V1` | `libopus` 动态库（macOS 自动检测 Homebrew `/opt/homebrew/lib` 与 `/usr/local/lib`） |
+| `0x02 + #!SILK_V3` | Python 扩展 `pilk`（安装 `.[voice]` 或 `.venv/bin/python -m pip install pilk`） |
+| 离线识别 | whisper.cpp 的 `whisper-cli`（在 PATH 中或显式配置路径）与本地 GGML `.bin` 模型 |
 
-Homebrew 对应的软件包为 `ffmpeg`、`opus`、`whisper-cpp`。需要时手动安装。SILK Python 扩展从源码安装时需要 C 编译工具。此 fork 的功能通过上述源码安装提供。
+Homebrew 对应的软件包为 `ffmpeg`、`opus`、`whisper-cpp`。SILK Python 扩展从源码安装时需要 C 编译工具。
 
-## 准备模型
+## 准备模型与配置
 
-中文或中英混合语音请选择多语言模型，例如 `ggml-base.bin`。普通话合成样本使用多语言 `ggml-small.bin` 验收。英文样本使用 `ggml-tiny.en.bin`。下载是独立的手动准备步骤。先核对发布方的文件名与 SHA-256，再将模型绝对路径传给 CLI。GGUF 文件不能用于这个接口。
+中文或中英混合语音请选择多语言 GGML `.bin` 模型，例如 `ggml-small.bin` 或 `ggml-base.bin`；纯英文样本可使用 `ggml-tiny.en.bin`。下载是独立的手动准备步骤，请先核对发布方的文件名与 SHA-256。GGUF 文件不兼容 `whisper-cli`。
 
-例如，以下命令下载并校验用于**英文测试**的小模型。请在自己的模型目录中运行。[模型与校验值](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin) · [多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin)
+[ggml-small.bin（推荐中文多语言）](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) · [ggml-base.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.bin) · [ggml-tiny.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin)
 
 ```sh
-curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/80da2d8/ggml-tiny.en.bin -o ggml-tiny.en.bin
-echo '921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  ggml-tiny.en.bin' | shasum -a 256 -c -
+mkdir -p ~/.cache/whisper
+curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin -o ~/.cache/whisper/ggml-small.bin
+echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-small.bin' | (cd ~/.cache/whisper && shasum -a 256 -c -)
 ```
 
-## 查询、导入与回填
+模型、工具路径和识别语言按 **CLI 参数 > 环境变量 > `config.json` > 默认值** 生效：
 
-`--plaintext-dir` 与 `--account` 也可通过下面的环境变量设置。账号标识由使用者指定。同一账号的不同导出沿用同一标识，不同账号指定不同值。会话参数使用导出内的 `user_name`。时间为本机时区，日期形式的结束时间包含当天。
+| 配置项 | CLI 全局选项 | 环境变量 | `config.json` 字段 | 默认值 |
+| --- | --- | --- | --- | --- |
+| GGML `.bin` 模型路径 | `--model` | `WECHAT_CLI_MODEL` | `voice_model` | 无（优雅降级） |
+| `whisper-cli` 路径 | `--whisper-cli` | `WECHAT_CLI_WHISPER_CLI` | `whisper_cli` | `whisper-cli` |
+| 识别语言 | `--voice-lang` | `WECHAT_CLI_VOICE_LANG` | `voice_language` | `auto`（可设为 `zh`） |
+
+`~/.wechat-cli/config.json` 示例（仅展示新增的可选语音字段）：
+
+```json
+{
+  "db_dir": "/path/to/db_storage",
+  "keys_file": "/path/to/all_keys.json",
+  "voice_model": "~/.cache/whisper/ggml-small.bin",
+  "whisper_cli": "whisper-cli",
+  "voice_language": "zh"
+}
+```
+
+## 常规加密库模式：查询、回填与导入
+
+确保 `~/.wechat-cli/config.json` 与 `~/.wechat-cli/all_keys.json` 已就绪（可通过 `.venv/bin/wechat-cli keys check` 只读验证覆盖率）：
+
+```sh
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
+export WECHAT_CLI_VOICE_LANG="zh"
+
+# 常规会话、联系人与历史查询（兼容微信 4.2.1 WAL）
+.venv/bin/wechat-cli sessions --limit 10
+.venv/bin/wechat-cli contacts --query "张三"
+.venv/bin/wechat-cli history "张三" --type voice --limit 5
+
+# 检索正文、微信已有转文字与本地已缓存语音（OpenCC 简繁双向匹配，不触发全量 ASR）
+.venv/bin/wechat-cli search "公园" --chat "张三" --type voice
+.venv/bin/wechat-cli search "公園" --type voice --limit 20
+
+# 导出聊天记录（自动附带已有/按需识别的语音转写）
+.venv/bin/wechat-cli export "张三" --start-time 2026-12-01 --end-time 2026-12-31 --output chat.md
+
+# 显式按会话与时间段回填语音转写，或手动关联本地音频
+.venv/bin/wechat-cli voice-backfill "张三" --start-time 2026-12-14 --end-time 2026-12-14
+.venv/bin/wechat-cli voice-import "张三" s:101 /path/to/voice.wav
+```
+
+## 明文导出模式（向下兼容）
+
+`--plaintext-dir` 与 `--account` 也可通过环境变量设置。账号标识由使用者指定；同一账号的不同导出沿用同一标识，不同账号指定不同值。会话参数使用导出内的 `user_name`。
 
 ```sh
 export WECHAT_CLI_PLAINTEXT_DIR="/path/to/static-export"
 export WECHAT_CLI_ACCOUNT="demo-account"
-export WECHAT_CLI_MODEL="/path/to/ggml-base.bin"
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
 
 .venv/bin/wechat-cli history demo-room --type voice --limit 3 --offset 0
 .venv/bin/wechat-cli search "公园" --chat demo-room --type voice --limit 20
@@ -52,22 +102,28 @@ export WECHAT_CLI_MODEL="/path/to/ggml-base.bin"
 .venv/bin/wechat-cli voice-backfill demo-room --start-time 2026-01-01 --end-time 2026-01-02
 ```
 
-- `history`、`export` 和 `search` 仅对**本页实际返回**的语音按需识别。先检查导出内 protobuf `packed_info_data` 的字段 5 → 2（UTF-8），再复用持久化文本。两者均缺失时才取本地音频并调用 `whisper-cli`。识别成功后缓存。启动、导入、分页跳过和关键词未命中均不运行 ASR。
-- `search` 检索消息正文、现成转文字和已缓存转写。首次遇到无文字的语音，仅凭其语音内容无法命中关键词。可先查看该条历史，或显式回填目标会话和时间段，再检索。结果在去重和筛选后分页。跨分片重复消息只计一次。
-- 语音转写支持常见简繁体双向检索。例如“公园”“公園”均可找到“在公園见面”，“雨伞”“雨傘”均可找到“带好雨伞”。源码安装包含 OpenCC 及本地词典。匹配时会比较原文和简体化后的转写，输出保留原字形。已有转写缓存可直接复用，无需重建。此功能不纠正同音字。
-- `voice-import` 使用输出中的稳定标识，如 `s:101` 或 `l:message_0.db:5`，只关联本地音频副本。编号对应多条不同时间的语音时拒绝关联。显式导入的音频优先于媒体分片。更换音频会使对应的旧 ASR 文本失效。
-- 媒体匹配要求同一媒体分片内的 `VoiceInfo.chat_name_id` 与 `Name2Id.rowid` 对应，并校验会话、服务端消息 ID 和消息时间。只有同编号分片且存在明确的 `msg_local_id` 时才可用本地消息 ID 匹配。相互冲突的候选会报错。
-- 模型缺失、音频冲突或识别失败时保留原始消息，错误见 JSON 的 `failures` 或导出的标准错误。补齐输入后可重试。已有文本在没有模型时仍可查询。`voice-backfill` 同时要求会话与起止时间，部分失败返回非零状态。普通查询不会在后台遍历识别。
+## 懒识别策略与检索规则
+
+- `history`、`export` 和 `search` 仅对**本次实际返回**的语音消息按需触发识别，绝不对整库或分页跳过的消息做后台全量识别。
+- 识别优先级：
+  1. 消息表 `packed_info_data` 中的微信已有转文字缓存（Protobuf `field 5 -> field 2` UTF-8 文本）；
+  2. 本地持久化语音缓存（`voice.sqlite3`）；
+  3. 上述两者均无时，才按需从解密后的 `media_*.db`（`VoiceInfo` + `Name2Id`）或 `voice-import` 导入的本地音频提取原始语音，解码为 16 kHz 单声道 WAV，调用本机 `whisper-cli` 识别并写入缓存。
+- `search` 同时检索正文、微信已有转文字和本地已缓存的语音转写（支持 OpenCC 简繁双向匹配，例如搜索“公园”或“公園”均可命中“在公園见面”，输出保留原字形），但不会为了关键词扫描而对未缓存语音触发 ASR。
+- 未配置模型、模型格式不符、音频缺失或识别失败时优雅降级：已有转文字和本地缓存仍可正常显示和检索，未转写语音保留原样（含稳定标识 `s:<server_id>` 或 `l:<shard>:<local_id>`），并在 JSON `failures`、文本模式或 `export` 的 `stderr` 给出明确提示。
 
 ## 缓存管理
 
-缓存位于 `~/.cache/wechat-cli/plaintext/voice.sqlite3`。在 macOS 上目录权限为 `0700`，数据库为 `0600`。缓存中包含账号、会话、稳定消息标识、消息时间、转写、来源、模型文件名、更新时间和显式导入的音频副本。请按聊天内容的敏感程度保管。并发查询会等待正在写入的识别，随后复用结果。
+- 常规加密库模式语音缓存：`~/.cache/wechat-cli/voice/voice.sqlite3`（按 `db_dir` 摘要隔离账号，密钥轮换后缓存仍可复用）。
+- 明文导出模式语音缓存：`~/.cache/wechat-cli/plaintext/voice.sqlite3`。
+- 解密数据库只读副本缓存：`~/.cache/wechat-cli/<namespace>/`。
+- 目录权限固定为 `0700`，缓存文件权限固定为 `0600`，拒绝符号链接并校验属主。并发查询通过 SQLite 事务锁串行去重。
 
-可用下面的只读查询查看各账号的来源和数量。需要清空时，退出使用该缓存的 CLI 进程，再删除上述专用 `plaintext` 缓存目录。清空会同时移除其中所有账号的转写和导入音频，下次查询时可重新生成或重新关联。
+查看本地语音缓存统计（只读）：
 
 ```sh
-sqlite3 -readonly "$HOME/.cache/wechat-cli/plaintext/voice.sqlite3" \
+sqlite3 -readonly "$HOME/.cache/wechat-cli/voice/voice.sqlite3" \
   'SELECT account, source, model, count(*) FROM voices GROUP BY account, source, model'
 ```
 
-本机验证使用合成的 SQLite、WAL、Opus、SILK 以及英文和普通话语音。微信 4.2.1 真实导出及其原始报错尚未验收。
+需要清空时，退出正在运行的 CLI 进程，直接删除对应的 `~/.cache/wechat-cli/voice/` 或 `~/.cache/wechat-cli/plaintext/` 目录即可，下次查询将按需重建。

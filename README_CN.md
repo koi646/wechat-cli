@@ -14,9 +14,37 @@
 
 </div>
 
-## macOS 4.x 明文导出与离线语音
+## macOS 微信 4.x 自动解密、明文导出与离线语音
 
-个人 fork 支持只读查询本地明文导出，按页转写语音并跨命令复用。使用独立 Python 环境安装源码，以 `--plaintext-dir` 和 `--account` 指定输入，再用 `history`、`search`、`export` 查询。用“公园”或“公園”都可检索已有语音转写，结果保留原文。独立音频可通过 `voice-import` 关联。英文和普通话合成语音已完成本机识别，微信 4.2.1 真库尚未验证。[安装升级、模型校验、使用示例与缓存管理](docs/macos-plaintext.md)
+本 fork 已合并 macOS 微信 4.x 密钥诊断/只读授权边界（PR #27），修复微信 4.2.1 读库 WAL 兼容问题（短 WAL 头、4 MiB 尾部余量/截断尾帧与旧 checkpoint salt 边界），并将**离线语音懒识别、持久化本地缓存与 OpenCC 简繁双向检索**接入**常规加密库模式**，同时完全兼容 `--plaintext-dir` 明文导出模式。
+
+在独立 Python 3.10+ 虚拟环境中安装源码（不影响已有全局 npm 版）：
+
+```sh
+git clone https://github.com/koi646/wechat-cli.git
+cd wechat-cli
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[voice]'
+```
+
+常规加密库模式示例（读取 `~/.wechat-cli/config.json` 与 `~/.wechat-cli/all_keys.json`）：
+
+```sh
+export WECHAT_CLI_MODEL="$HOME/.cache/whisper/ggml-small.bin"
+export WECHAT_CLI_VOICE_LANG="zh"
+
+.venv/bin/wechat-cli sessions --limit 10
+.venv/bin/wechat-cli history "张三" --type voice --limit 5
+.venv/bin/wechat-cli search "公园" --chat "张三" --type voice
+.venv/bin/wechat-cli export "张三" --format markdown
+.venv/bin/wechat-cli voice-backfill "张三" --start-time 2026-12-14 --end-time 2026-12-14
+.venv/bin/wechat-cli voice-import "张三" s:101 /path/to/voice.wav
+```
+
+- **只读与懒识别**：微信原库与 `-wal` 永远只读；`history`、`export`、`search` 仅对本次实际返回的语音消息按需触发离线识别，优先级为微信已有 `packed_info_data` 转文字 → 本地持久化缓存（`~/.cache/wechat-cli/voice/voice.sqlite3`，目录 `0700` / 文件 `0600`）→ 按需从解密后的 `media_*.db` 提取并解码（兼容 `#!OPUS_RAW_V1` via `libopus`、`0x02#!SILK_V3` via `pilk` 及常见音频 via `ffmpeg`）后调用本机 `whisper-cli`。
+- **OpenCC 简繁检索与优雅降级**：`search` 同时检索正文、微信已有转文字与本地已缓存语音（简繁双向匹配且保留原字形），不会为了关键词扫描触发后台全量 ASR。未配置模型时仍可正常显示与检索已有转文字/缓存，未转写语音保留原样并在 `failures` / `stderr` 提示。
+- **配置方式**：支持 `--model` / `WECHAT_CLI_MODEL` / `config.json` 的 `voice_model`（以及可选 `whisper_cli`、`voice_language`）。GGUF 不兼容，请使用 whisper.cpp GGML `.bin` 模型（中文推荐 `ggml-small.bin` 或 `ggml-base.bin`）。
+- **静态明文导出模式**：仍支持 `--plaintext-dir` + `--account`（缓存位于 `~/.cache/wechat-cli/plaintext/voice.sqlite3`）。[详细安装、模型校验、配置示例与缓存管理](docs/macos-plaintext.md)
 
 ---
 
@@ -93,13 +121,8 @@ python npm/scripts/build.py
 
 ### 第一步 — 初始化
 
-确保微信正在运行，然后：
-
 ```bash
-# macOS/Linux: 可能需要 sudo 权限
-sudo wechat-cli init
-
-# Windows: 在有足够权限的终端中运行
+# 只读检查现有配置与密钥覆盖情况（无需 sudo，不读取进程内存）
 wechat-cli init
 wechat-cli keys check
 

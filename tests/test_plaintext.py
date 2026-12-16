@@ -231,8 +231,8 @@ def test_framed_recordings_converted_to_mono_pcm(export, tmp_path, recognizer, c
     _, model, _ = recognizer
     path = tmp_path / 'recording'
     if codec == 'opus-raw':
-        import ctypes.util
-        if not ctypes.util.find_library('opus'):
+        from wechat_cli.core.voice_audio import _find_libopus
+        if not _find_libopus():
             pytest.skip('needs local libopus')
         packet = bytes.fromhex('f8 ff fe')
         path.write_bytes(b'#!OPUS_RAW_V1'.ljust(16, b'\0') + (struct.pack('<H', 3)+packet)*10)

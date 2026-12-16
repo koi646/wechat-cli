@@ -174,29 +174,70 @@ class CryptoCacheTests(unittest.TestCase):
                 self.assertEqual(crypto.decrypt_wal(self.wal, self.out, KEY), 0)
                 self.assertEqual(self.out.read_bytes(), before)
 
-    def test_wal_bad_header_frame_salt_checksum_or_tail_never_publishes(self):
+    def test_wal_bad_header_or_invalid_pgno_never_publishes(self):
         crypto.full_decrypt(self.db, self.out, KEY)
         before = self.out.read_bytes()
         valid = make_wal([(2, 2, encrypted_page(2, b'B')[0])])
-        cases = [valid[:10], valid[:-1], valid + b'x',
-                 make_wal([], version=1), make_wal([], page_size=8192),
-                 make_wal([(0, 2, encrypted_page(2)[0])])]
-        for offset in (0, 24, 32 + 8, 32 + 16, 32 + 24 + 99):
+        cases = [
+            b'bad-wal-hdr',
+            bytes.fromhex('377f0682ffffffff'),
+            make_wal([], version=1),
+            make_wal([], page_size=8192),
+            make_wal([(0, 2, encrypted_page(2)[0])]),
+        ]
+        for offset in (0, 24):
             damaged = bytearray(valid)
             damaged[offset] ^= 1
             cases.append(bytes(damaged))
-        # 提交后的损坏未提交帧也必须使整个发布失败。
-        damaged_tail = bytearray(make_wal([
-            (2, 2, encrypted_page(2)[0]), (3, 0, encrypted_page(3)[0]),
-        ]))
-        damaged_tail[-1] ^= 1
-        cases.append(bytes(damaged_tail))
         for index, data in enumerate(cases):
             with self.subTest(case=index):
                 self.wal.write_bytes(data)
                 with self.assertRaises(ValueError):
                     crypto.decrypt_wal(self.wal, self.out, KEY)
                 self.assertEqual(self.out.read_bytes(), before)
+        self.assertFalse(list(self.root.glob('.wechat-decrypt-*')))
+
+    def test_wal_tolerates_short_header_truncated_tail_and_stale_salt_frames(self):
+        base = self.write_database()
+        page2, plain2 = encrypted_page(2, b'B')
+        page3, plain3 = encrypted_page(3, b'C')
+        valid = make_wal([(2, 2, page2)])
+
+        # 1. 短有效头、全零头、截断的首帧、首帧 salt/checksum 失配 -> 0 帧回放且不破坏原库
+        no_apply_cases = [
+            valid[:10],
+            valid[:17],
+            b'\x00' * 16,
+            b'\x00' * 32,
+            valid[:-1],
+        ]
+        for offset in (32 + 8, 32 + 16, 32 + 24 + 99):
+            damaged = bytearray(valid)
+            damaged[offset] ^= 1
+            no_apply_cases.append(bytes(damaged))
+        for idx, data in enumerate(no_apply_cases):
+            with self.subTest(no_apply=idx):
+                crypto.full_decrypt(self.db, self.out, KEY)
+                self.wal.write_bytes(data)
+                self.assertEqual(crypto.decrypt_wal(self.wal, self.out, KEY), 0)
+                self.assertEqual(self.out.read_bytes(), base)
+
+        # 2. 微信 4.2.1 4MiB journal_size_limit 尾部余量（112 字节）+ 旧 checkpoint 周期的旧 salt 尾帧
+        old_salt_frame = struct.pack('>6I', 3, 3, 122, 999, 0, 0) + page3
+        stale_with_padding = valid + old_salt_frame + b'\x00' * 112
+        crypto.full_decrypt(self.db, self.out, KEY)
+        self.wal.write_bytes(stale_with_padding)
+        self.assertEqual(crypto.decrypt_wal(self.wal, self.out, KEY), 1)
+        self.assertEqual(self.out.read_bytes(), base[:4096] + plain2)
+
+        # 3. 已提交帧之后跟截断尾帧或损坏未提交帧 -> 仅回放已提交事务
+        with_uncommitted = bytearray(make_wal([(2, 2, page2), (3, 0, page3)]))
+        with_uncommitted[-1] ^= 1
+        for tail_data in (bytes(with_uncommitted), valid + old_salt_frame[:100]):
+            crypto.full_decrypt(self.db, self.out, KEY)
+            self.wal.write_bytes(tail_data)
+            self.assertEqual(crypto.decrypt_wal(self.wal, self.out, KEY), 1)
+            self.assertEqual(self.out.read_bytes(), base[:4096] + plain2)
         self.assertFalse(list(self.root.glob('.wechat-decrypt-*')))
 
     def test_wal_page_one_bad_hmac_fails_after_checksum_validation(self):

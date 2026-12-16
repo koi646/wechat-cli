@@ -8,13 +8,13 @@ from ..core.messages import (
     MSG_TYPE_FILTERS,
     MSG_TYPE_NAMES,
     collect_chat_search,
+    finalize_search_entries,
     parse_time_range,
     resolve_chat_context,
     resolve_chat_contexts,
     search_all_messages,
     validate_pagination,
     _candidate_page_size,
-    _page_ranked_entries,
 )
 from ..output.formatter import output
 
@@ -70,7 +70,7 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
             entries, failures = collect_chat_search(
                 chat_ctx, names, keyword, app.display_name_fn,
                 start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-                msg_type_filter=type_filter,
+                msg_type_filter=type_filter, voice_service=app.voice,
             )
             scope = chat_ctx['display_name']
 
@@ -82,11 +82,18 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
                 ctx.exit(1)
             entries = []
             failures = []
+            preloaded_cache = None
+            if type_filter is None or type_filter[0] == 34:
+                preloaded_cache = app.voice.matching_cache(
+                    keyword, chats=[rc['username'] for rc in resolved],
+                    start_ts=start_ts, end_ts=end_ts,
+                )
             for rc in resolved:
                 e, f = collect_chat_search(
                     rc, names, keyword, app.display_name_fn,
                     start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-                    msg_type_filter=type_filter,
+                    msg_type_filter=type_filter, voice_service=app.voice,
+                    preloaded_cache=preloaded_cache,
                 )
                 entries.extend(e)
                 failures.extend(f)
@@ -99,11 +106,12 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
             entries, failures = search_all_messages(
                 app.msg_db_keys, app.cache, names, keyword, app.display_name_fn,
                 start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-                msg_type_filter=type_filter,
+                msg_type_filter=type_filter, voice_service=app.voice,
             )
             scope = "全部消息"
 
-        lines = [line for _, line in _page_ranked_entries(entries, limit, offset)]
+        lines, voice_failures = finalize_search_entries(entries, limit, offset, voice_service=app.voice)
+        failures.extend(voice_failures)
 
     if fmt == 'json':
         output({

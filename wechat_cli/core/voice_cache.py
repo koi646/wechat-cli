@@ -57,19 +57,22 @@ def embedded_text(data):
 
 
 class VoiceCache:
-    def __init__(self):
-        root = Path.home() / '.cache' / 'wechat-cli' / 'plaintext'
+    def __init__(self, cache_dir=None):
+        root = Path(cache_dir) if cache_dir is not None else (Path.home() / '.cache' / 'wechat-cli' / 'plaintext')
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if root.is_symlink():
-            raise ValueError('symlinked plaintext cache directory')
+            raise ValueError('symlinked voice cache directory')
+        st = os.lstat(root)
+        if hasattr(os, 'getuid') and st.st_uid != os.getuid():
+            raise ValueError('voice cache directory is not owned by current user')
         root.chmod(0o700)
-        path = root / 'voice.sqlite3'
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        self.path = root / 'voice.sqlite3'
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             os.fchmod(fd, 0o600)
         finally:
             os.close(fd)
-        self.conn = sqlite3.connect(path, timeout=300, isolation_level=None)
+        self.conn = sqlite3.connect(self.path, timeout=300, isolation_level=None)
         self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS voices (
                 account TEXT NOT NULL, chat TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -78,6 +81,34 @@ class VoiceCache:
                 PRIMARY KEY(account, chat, message_id, message_time)
             );
         """)
+
+    def close(self):
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+
+    def cached_transcripts(self, account, chats=None, start_ts=None, end_ts=None):
+        clauses = ['account=?', "transcript IS NOT NULL AND transcript != ''"]
+        params = [account]
+        if chats:
+            chat_list = sorted(set(chats))
+            placeholders = ','.join('?' for _ in chat_list)
+            clauses.append(f'chat IN ({placeholders})')
+            params.extend(chat_list)
+        if start_ts is not None:
+            clauses.append('message_time >= ?')
+            params.append(start_ts)
+        if end_ts is not None:
+            clauses.append('message_time <= ?')
+            params.append(end_ts)
+        sql = (
+            'SELECT chat, message_id, message_time, transcript FROM voices '
+            f'WHERE {" AND ".join(clauses)}'
+        )
+        return {
+            (chat, message_id, message_time): transcript
+            for chat, message_id, message_time, transcript in self.conn.execute(sql, params)
+        }
 
     def text(self, key):
         row = self.conn.execute(

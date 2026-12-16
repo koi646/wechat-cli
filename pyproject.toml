@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 frida = ["frida>=16,<18"]
 build = ["pyinstaller>=6,<7"]
+voice = ["pilk>=0.2,<1"]
 
 [project.scripts]
 wechat-cli = "wechat_cli.main:cli"

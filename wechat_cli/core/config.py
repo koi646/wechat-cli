@@ -179,8 +179,31 @@ def load_config(config_path=None):
 
     # 所有路径确保为绝对路径
     for key in ("db_dir", "keys_file", "decrypted_dir", "decoded_image_dir"):
-        if key in cfg and not os.path.isabs(cfg[key]):
-            cfg[key] = os.path.join(state_dir, cfg[key])
+        if key in cfg and cfg[key]:
+            expanded = os.path.expanduser(cfg[key])
+            cfg[key] = expanded if os.path.isabs(expanded) else os.path.join(state_dir, expanded)
+
+    # 离线语音配置（可选）
+    voice_model = cfg.get("voice_model") or cfg.get("whisper_model") or cfg.get("model")
+    if isinstance(voice_model, str) and voice_model.strip():
+        expanded = os.path.expanduser(voice_model.strip())
+        cfg["voice_model"] = expanded if os.path.isabs(expanded) else os.path.join(state_dir, expanded)
+    else:
+        cfg["voice_model"] = None
+
+    whisper_cli = cfg.get("whisper_cli")
+    if isinstance(whisper_cli, str) and whisper_cli.strip():
+        raw_cli = whisper_cli.strip()
+        if raw_cli.startswith("~") or "/" in raw_cli or "\\" in raw_cli:
+            expanded = os.path.expanduser(raw_cli)
+            cfg["whisper_cli"] = expanded if os.path.isabs(expanded) else os.path.join(state_dir, expanded)
+        else:
+            cfg["whisper_cli"] = raw_cli
+    else:
+        cfg["whisper_cli"] = "whisper-cli"
+
+    voice_lang = cfg.get("voice_language") or cfg.get("voice_lang")
+    cfg["voice_language"] = (voice_lang.strip() if isinstance(voice_lang, str) and voice_lang.strip() else "auto")
 
     # 推导微信数据根目录
     db_dir = cfg.get("db_dir", "")

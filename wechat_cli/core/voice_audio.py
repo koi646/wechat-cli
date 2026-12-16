@@ -21,8 +21,8 @@ def run_tool(args):
 
 def check_model(model):
     if not model:
-        raise AudioError('configure a local ggml .bin model with --model')
-    path = Path(model)
+        raise AudioError('configure a local ggml .bin model with --model, WECHAT_CLI_MODEL, or config.json (voice_model)')
+    path = Path(model).expanduser()
     if path.suffix.lower() == '.gguf':
         raise AudioError('GGUF is incompatible; use a whisper.cpp ggml .bin model')
     try:
@@ -49,11 +49,27 @@ def packets(data, pos):
         pos += size
 
 
-def opus_pcm(data, out):
-    import ctypes as ct
+def _find_libopus():
     from ctypes.util import find_library
 
     name = find_library('opus')
+    if name:
+        return name
+    for candidate in (
+        '/opt/homebrew/lib/libopus.dylib',
+        '/opt/homebrew/lib/libopus.0.dylib',
+        '/usr/local/lib/libopus.dylib',
+        '/usr/local/lib/libopus.0.dylib',
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def opus_pcm(data, out):
+    import ctypes as ct
+
+    name = _find_libopus()
     if not name:
         raise AudioError('missing local dependency: libopus')
     lib = ct.CDLL(name)
@@ -112,13 +128,17 @@ def convert(data, directory, wav):
               '-map', '0:a:0', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', str(wav)])
 
 
-def recognize(data, model):
+def recognize(data, model, whisper_cli='whisper-cli', language='auto'):
     with TemporaryDirectory(prefix='wechat-voice-') as name:
         directory = Path(name)
         wav = directory / 'voice.wav'
         convert(data, directory, wav)
         prefix = directory / 'transcript'
-        run_tool(['whisper-cli', '-ng', '-m', str(model), '-l', 'auto', '-f', str(wav),
+        tool = (whisper_cli or 'whisper-cli').strip() or 'whisper-cli'
+        if tool.startswith('~') or '/' in tool or '\\' in tool:
+            tool = str(Path(tool).expanduser())
+        lang = (language or 'auto').strip() or 'auto'
+        run_tool([tool, '-ng', '-m', str(model), '-l', lang, '-f', str(wav),
                   '-otxt', '-of', str(prefix)])
         path = prefix.with_suffix('.txt')
         if not path.is_file():

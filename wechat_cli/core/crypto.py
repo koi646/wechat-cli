@@ -76,7 +76,7 @@ def _wal_checksum(data, byte_order, seed=(0, 0)):
 
 
 def decrypt_wal(wal_path, out_path, enc_key):
-    """验证整个 WAL，只应用最后提交边界前的帧并按提交页数截断。"""
+    """按 SQLite WAL 恢复语义校验并仅应用最后提交边界前的有效帧。"""
     if not os.path.exists(wal_path):
         return 0
     with open(wal_path, 'rb') as wf:
@@ -84,12 +84,26 @@ def decrypt_wal(wal_path, out_path, enc_key):
         wal_size = before[2]
         if wal_size == 0:
             return 0
-        frame_size = WAL_FRAME_HEADER_SZ + PAGE_SZ
-        if wal_size < WAL_HEADER_SZ or (wal_size - WAL_HEADER_SZ) % frame_size:
-            raise ValueError("WAL 含有不完整的头部或帧")
+        valid_prefixes = (
+            struct.pack('>III', 0x377f0682, 3007000, PAGE_SZ),
+            struct.pack('>III', 0x377f0683, 3007000, PAGE_SZ),
+        )
+        if wal_size < WAL_HEADER_SZ:
+            partial_hdr = wf.read(wal_size)
+            if _file_stamp(wf) != before:
+                raise ValueError("WAL 在校验期间发生变化，请重试")
+            if partial_hdr == b'\x00' * len(partial_hdr) or any(
+                prefix.startswith(partial_hdr[:12]) for prefix in valid_prefixes
+            ):
+                return 0
+            raise ValueError("WAL 格式、版本或页大小无效")
         wal_hdr = wf.read(WAL_HEADER_SZ)
         if len(wal_hdr) != WAL_HEADER_SZ:
             raise ValueError("WAL 头部读取不完整")
+        if wal_hdr == b'\x00' * WAL_HEADER_SZ:
+            if _file_stamp(wf) != before:
+                raise ValueError("WAL 在校验期间发生变化，请重试")
+            return 0
         magic, version, page_size = struct.unpack('>III', wal_hdr[:12])
         if magic not in (0x377f0682, 0x377f0683) or version != 3007000 or page_size != PAGE_SZ:
             raise ValueError("WAL 格式、版本或页大小无效")
@@ -97,22 +111,26 @@ def decrypt_wal(wal_path, out_path, enc_key):
         checksum = _wal_checksum(wal_hdr[:24], byte_order)
         if checksum != struct.unpack('>II', wal_hdr[24:32]):
             raise ValueError("WAL 头部 checksum 校验失败")
+        frame_size = WAL_FRAME_HEADER_SZ + PAGE_SZ
         frames = []
         committed = db_size = 0
+        # 忽略不足完整帧的尾部字节（如 journal_size_limit=4MiB 的 112 字节余量或未写满尾帧）。
         for _ in range((wal_size - WAL_HEADER_SZ) // frame_size):
             fh = wf.read(WAL_FRAME_HEADER_SZ)
             page_offset = wf.tell()
             page = wf.read(PAGE_SZ)
             if len(fh) != WAL_FRAME_HEADER_SZ or len(page) != PAGE_SZ:
-                raise ValueError("WAL 帧读取不完整")
+                break
+            # 按 SQLite WAL 规范：首个 salt 或滚动 checksum 不匹配的帧即标记有效 WAL 结束。
+            if fh[8:16] != wal_hdr[16:24]:
+                break
+            next_checksum = _wal_checksum(fh[:8] + page, byte_order, checksum)
+            if next_checksum != struct.unpack('>II', fh[16:24]):
+                break
+            checksum = next_checksum
             pgno, commit_size = struct.unpack('>II', fh[:8])
             if not 0 < pgno <= 0xfffffffe or commit_size > 0xfffffffe:
                 raise ValueError("WAL 页号或提交页数无效")
-            if fh[8:16] != wal_hdr[16:24]:
-                raise ValueError("WAL 帧 salt 与头部不匹配")
-            checksum = _wal_checksum(fh[:8] + page, byte_order, checksum)
-            if checksum != struct.unpack('>II', fh[16:24]):
-                raise ValueError("WAL 帧滚动 checksum 校验失败")
             frames.append((pgno, page_offset))
             if commit_size:
                 committed, db_size = len(frames), commit_size

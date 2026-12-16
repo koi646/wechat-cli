@@ -62,7 +62,10 @@ def export(ctx, chat_name, fmt, output_path, start_time, end_time, limit):
         lines, failures = collect_chat_history(
             chat_ctx, names, app.display_name_fn,
             start_ts=start_ts, end_ts=end_ts, limit=limit, offset=0,
+            voice_service=app.voice,
         )
+        for failure in failures:
+            click.echo(failure, err=True)
 
     if not lines:
         click.echo(f"{chat_ctx['display_name']} 无消息记录", err=True)

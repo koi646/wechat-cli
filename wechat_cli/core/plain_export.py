@@ -18,9 +18,11 @@ from .voice_cache import VoiceCache, embedded_text
 
 
 class PlainExport:
-    def __init__(self, directory, account, model):
+    def __init__(self, directory, account, model, whisper_cli=None, language=None):
         self.account = account
         self.model = model
+        self.whisper_cli = whisper_cli or 'whisper-cli'
+        self.language = language or 'auto'
         self._cache = None
         self.tmp = TemporaryDirectory(prefix='wechat-plain-')
         try:
@@ -147,7 +149,7 @@ class PlainExport:
                 data = self.cache.audio(key)
                 if data is None:
                     data = self.media_audio(row, shard, chat)
-                text = recognize(data, model)
+                text = recognize(data, model, whisper_cli=self.whisper_cli, language=self.language)
             except (AudioError, OSError, UnicodeError, sqlite3.Error) as exc:
                 return '', str(exc)
             self.cache.save(key, text, 'whisper-cli', model.name)

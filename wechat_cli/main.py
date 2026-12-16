@@ -16,8 +16,10 @@ _VERSION = "0.3.0"
 @click.option('--plaintext-dir', envvar='WECHAT_CLI_PLAINTEXT_DIR', type=click.Path(file_okay=False, exists=True), help='授权的静态明文导出目录')
 @click.option('--account', envvar='WECHAT_CLI_ACCOUNT', help='明文导出的账号标识')
 @click.option('--model', envvar='WECHAT_CLI_MODEL', type=click.Path(dir_okay=False), help='本地 whisper.cpp ggml .bin 模型')
+@click.option('--whisper-cli', 'whisper_cli', envvar='WECHAT_CLI_WHISPER_CLI', default=None, help='本地 whisper-cli 可执行文件路径')
+@click.option('--voice-lang', 'voice_lang', envvar='WECHAT_CLI_VOICE_LANG', default=None, help='离线语音识别语言（默认 auto，例如 zh）')
 @click.pass_context
-def cli(ctx, config_path, plaintext_dir, account, model):
+def cli(ctx, config_path, plaintext_dir, account, model, whisper_cli, voice_lang):
     """WeChat CLI — 查询微信消息、联系人等数据
 
     \b
@@ -39,19 +41,20 @@ def cli(ctx, config_path, plaintext_dir, account, model):
         if ctx.invoked_subcommand not in ('history', 'search', 'export', 'voice-backfill', 'voice-import'):
             raise click.UsageError('此命令不支持明文导出')
         try:
-            ctx.obj = PlainExport(plaintext_dir, account, model)
+            ctx.obj = PlainExport(plaintext_dir, account, model, whisper_cli=whisper_cli, language=voice_lang)
         except (OSError, ValueError) as exc:
             raise click.ClickException(str(exc)) from exc
         ctx.call_on_close(ctx.obj.close)
         return
-    if account is not None or model is not None or ctx.invoked_subcommand in ('voice-backfill', 'voice-import'):
-        raise click.UsageError('请显式指定 --plaintext-dir 和 --account')
-    # init/version 命令不需要 AppContext
+    if account is not None:
+        raise click.UsageError('使用 --account 时请同时指定 --plaintext-dir')
+    # init/keys/version 命令不需要 AppContext
     if ctx.invoked_subcommand in ("init", "keys", "version") or ctx.invoked_subcommand is None:
         return
 
     try:
-        ctx.obj = AppContext(config_path)
+        ctx.obj = AppContext(config_path, model=model, whisper_cli=whisper_cli, voice_lang=voice_lang)
+        ctx.call_on_close(ctx.obj.close)
     except FileNotFoundError as e:
         click.echo(str(e), err=True)
         sys.exit(1)
